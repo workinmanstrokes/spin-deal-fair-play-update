@@ -21,9 +21,21 @@
     .muted { color:var(--muted); font-size:14px; }
     .big { font-size:28px; font-weight:800; }
     button.primary { background:var(--gold); color:#12121a; border:0; border-radius:10px; padding:12px 20px; font-weight:800; cursor:pointer; }
+    button.primary:disabled { opacity:.5; cursor:default; }
+    button.ghost { background:transparent; color:var(--text); border:1px solid #2a2a3d; border-radius:999px; padding:8px 14px; cursor:pointer; }
+    button.ghost.active { background:var(--gold); color:#12121a; font-weight:700; border-color:var(--gold); }
     .reels { display:flex; gap:10px; justify-content:center; font-size:44px; margin:12px 0; }
     .reels span { background:#0c0c14; border:1px solid #2a2a3d; border-radius:10px; padding:10px 16px; }
     .mockup { border:1px dashed var(--gold); }
+    .cal { display:flex; gap:6px; flex-wrap:wrap; margin:10px 0; }
+    .cal-day { background:#0c0c14; border:1px solid #2a2a3d; border-radius:8px; padding:8px 10px; font-size:13px; }
+    .cal-day.done { border-color:var(--gold); color:var(--gold); }
+    .mission { padding:8px 0; border-bottom:1px solid #2a2a3d; }
+    .mission:last-child { border-bottom:0; }
+    .mission.done { color:var(--gold); }
+    .variant-row { display:flex; gap:8px; margin:10px 0; }
+    table.prize { border-collapse:collapse; margin:10px 0; }
+    table.prize td, table.prize th { border:1px solid #2a2a3d; padding:6px 10px; text-align:left; font-size:14px; }
     footer { padding:16px; text-align:center; color:var(--muted); font-size:13px; }
   </style>
 </head>
@@ -41,22 +53,61 @@
     <button data-route="store">Store (Mockup)</button>
     <button data-route="settings">Settings &amp; Legal</button>
   </nav>
+  <p class="muted" id="nav-note" style="padding:0 16px;"></p>
   <main id="app">
     <section class="card" id="view-slots">
       <h2>Slots</h2>
-      <p class="muted">Original 3-reel slot + new variant. Free spins bonus on the second variant. Prize table is disclosed below — see Math Transparency.</p>
+      <p class="muted">Original 3-reel slot + Neon Nights variant. Free spins bonus on the second variant. Prize table is disclosed below — see Math Transparency.</p>
+      <div class="variant-row" role="group" aria-label="Slot variant">
+        <button class="ghost active" id="variant-classic">Classic</button>
+        <button class="ghost" id="variant-neon">Neon Nights</button>
+      </div>
+      <p class="muted" id="variant-note">Original 3-reel slot — same verified weighted-reel engine as Neon Nights.</p>
       <div class="reels" aria-live="polite"><span id="reel-0">🍒</span><span id="reel-1">🍋</span><span id="reel-2">🔔</span></div>
       <p>Bet: <strong id="slot-bet">10</strong> coins · Last win: <strong id="slot-last-win">—</strong></p>
       <button class="primary" id="spin-btn">SPIN</button>
       <p class="muted" id="slot-message">Good luck — all play is free, coins have no cash value.</p>
     </section>
-    <section class="card">
+    <section class="card" id="view-daily">
       <h3>Daily streak &amp; missions</h3>
       <p id="streak-line">Streak: — days · <a href="#daily" data-route-link="daily">View missions</a></p>
+      <div class="cal" id="streak-calendar" aria-label="7-day streak calendar"></div>
+      <p class="muted">Day n pays 100 × n coins + 25 × n XP (day 7: 700 coins + 175 XP). Miss a day and the streak restarts at day 1.</p>
+      <button class="primary" id="claim-daily-btn">Claim daily reward</button>
+      <h4>Today's missions</h4>
+      <div id="mission-list"><p class="muted">Loading missions…</p></div>
+      <p class="muted">One mission per game, rotating daily. Slots missions complete as you play; blackjack and roulette missions unlock with their tables.</p>
     </section>
-    <section class="card mockup">
+    <section class="card" id="view-records">
+      <h3>Records</h3>
+      <div id="records-list"><p class="muted">Loading records…</p></div>
+    </section>
+    <section class="card" id="view-math">
+      <h3>Math Transparency</h3>
+      <p class="muted">The slot's math is proven, not promised. Full logged results: <a href="https://github.com/workinmanstrokes/spin-deal-fair-play-update/blob/main/docs/sim-results.md">docs/sim-results.md</a> (50,000 spins per variant, run 2026-11-27).</p>
+      <table class="prize">
+        <tr><th>Three of a kind</th><th>Pays</th></tr>
+        <tr><td>🍒🍒🍒</td><td>x5</td></tr>
+        <tr><td>🍋🍋🍋</td><td>x8</td></tr>
+        <tr><td>🔔🔔🔔</td><td>x15</td></tr>
+        <tr><td>⭐⭐⭐</td><td>x25</td></tr>
+        <tr><td>💎💎💎</td><td>x50</td></tr>
+        <tr><td>7️⃣7️⃣7️⃣</td><td>x100</td></tr>
+        <tr><td>Any two matching</td><td>Stake back (x1)</td></tr>
+      </table>
+      <p>Measured over 50,000 spins per variant: Classic RTP <strong>94.25%</strong> (theory 93.81%), hit frequency 54.01%. Neon Nights RTP <strong>98.47%</strong> (base theory 96.23% + free-spins value), hit frequency 55.56%. A pair used to pay 2x — the simulation proved that returned 142% of all bets, so it was retuned to stake back. Independent RNG/math review is still open; see the production gates in the README.</p>
+      <p class="muted">Neon Nights: 3+ ⭐ anywhere triggers 8 free spins at 2x.</p>
+    </section>
+    <section class="card mockup" id="view-store">
       <h3>Store — mockup</h3>
       <p class="muted">Purchases are disabled until receipt validation and independent RNG/math checks pass. Nothing here can be bought.</p>
+    </section>
+    <section class="card" id="view-legal">
+      <h3>Settings, responsible play, privacy &amp; terms</h3>
+      <p>A session reminder appears after 30 minutes of play. Coins are virtual, have no cash value, and can never be cashed out. No real-money gambling.</p>
+      <p><strong>Privacy (summary):</strong> the app stores your virtual wallet, XP, streak, missions and records in Firebase (Firestore) and logs game events (spins, hands, sessions, outcomes, balance changes) with Firebase Analytics. No real-money, payment, or location data is collected. Full policy: <a href="https://github.com/workinmanstrokes/spin-deal-fair-play-update/blob/main/docs/privacy-policy.md">docs/privacy-policy.md</a>.</p>
+      <p><strong>Terms (summary):</strong> free-play social casino for players 18+ (or the age of majority where you live). Virtual coins have no cash value. The store is a mockup — nothing can be bought until receipts are validated and the game math is independently checked. Full terms: <a href="https://github.com/workinmanstrokes/spin-deal-fair-play-update/blob/main/docs/terms.md">docs/terms.md</a>.</p>
+      <p class="muted">Age rating and Play compliance review: see <a href="https://github.com/workinmanstrokes/spin-deal-fair-play-update/blob/main/docs/release-pack.md">docs/release-pack.md</a>. If play stops feeling fun, stop playing — help is listed in the full terms.</p>
     </section>
   </main>
   <footer>

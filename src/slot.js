@@ -20,7 +20,12 @@ export const PRIZE_TABLE = {
   4: 50,   // 💎 x50
   5: 100,  // 7️⃣ x100
 };
-export const ANY_TWO_MATCH_PAYOUT = 2; // any two matching symbols pays 2x bet
+// Any two matching symbols returns the stake (1x). It was 2x, and that was the
+// bug the simulation caught: with a ~48% pair rate the pair payout alone
+// returned ~97% of all bets, for a total theoretical RTP of 142% — the virtual
+// economy could only inflate. Retuned 2026-11-27; see docs/sim-results.md.
+// Theoretical RTP is now 93.8% (classic) / 96.2% (Neon Nights base game).
+export const ANY_TWO_MATCH_PAYOUT = 1;
 
 export function weightedPick(weights, rng = Math.random) {
   const total = weights.reduce((a, b) => a + b, 0);
@@ -65,9 +70,10 @@ export function evaluateSpin(reels, bet, { freeSpinsActive = false } = {}) {
   return { reels, bet, win, kind, triggersFreeSpins, freeSpinsActive, net: win - bet };
 }
 
-export function theoreticalRtp() {
-  // Exact RTP for the classic variant, computed from the weights and prize table.
-  const probs = REEL_WEIGHTS.map((w) => {
+export function theoreticalRtp(weights = REEL_WEIGHTS) {
+  // Exact base-game RTP for a variant, computed from its weights and prize table.
+  // (Free-spins value is not included — the simulation measures it.)
+  const probs = weights.map((w) => {
     const t = w.reduce((x, y) => x + y, 0);
     return w.map((v) => v / t);
   });
