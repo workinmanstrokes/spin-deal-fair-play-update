@@ -68,6 +68,31 @@
       <button class="primary" id="spin-btn">SPIN</button>
       <p class="muted" id="slot-message">Good luck — all play is free, coins have no cash value.</p>
     </section>
+    <section class="card" id="view-blackjack">
+      <h2>Blackjack</h2>
+      <p class="muted">Free-play table. Beat the dealer without going over 21. Natural blackjack pays 3:2; ties push.</p>
+      <p>Dealer: <strong id="bj-dealer">—</strong></p>
+      <p>Player: <strong id="bj-player">—</strong></p>
+      <p>Bet: <strong id="bj-bet">10</strong> coins</p>
+      <div class="variant-row">
+        <button class="primary" id="bj-deal-btn">Deal</button>
+        <button class="ghost" id="bj-hit-btn" disabled>Hit</button>
+        <button class="ghost" id="bj-stand-btn" disabled>Stand</button>
+      </div>
+      <p class="muted" id="bj-message">Press Deal to start a hand.</p>
+    </section>
+    <section class="card" id="view-roulette">
+      <h2>Roulette</h2>
+      <p class="muted">Single-zero wheel (0–36). Red/Black pay 2x; Green (0) pays 36x.</p>
+      <div class="variant-row" role="group" aria-label="Roulette bet">
+        <button class="ghost active" id="rl-bet-red">Red</button>
+        <button class="ghost" id="rl-bet-black">Black</button>
+        <button class="ghost" id="rl-bet-green">Green (0)</button>
+      </div>
+      <p>Bet: <strong id="rl-bet">10</strong> coins · Result: <strong id="rl-result">—</strong></p>
+      <button class="primary" id="rl-spin-btn">Spin Wheel</button>
+      <p class="muted" id="rl-message">Choose a color and spin.</p>
+    </section>
     <section class="card" id="view-daily">
       <h3>Daily streak &amp; missions</h3>
       <p id="streak-line">Streak: — days · <a href="#daily" data-route-link="daily">View missions</a></p>
@@ -76,7 +101,7 @@
       <button class="primary" id="claim-daily-btn">Claim daily reward</button>
       <h4>Today's missions</h4>
       <div id="mission-list"><p class="muted">Loading missions…</p></div>
-      <p class="muted">One mission per game, rotating daily. Slots missions complete as you play; blackjack and roulette missions unlock with their tables.</p>
+      <p class="muted">One mission per game, rotating daily. Complete missions by playing Slots, Blackjack, and Roulette.</p>
     </section>
     <section class="card" id="view-records">
       <h3>Records</h3>

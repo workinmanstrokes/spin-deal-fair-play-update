@@ -5,9 +5,12 @@
 import { spinReels, evaluateSpin, SYMBOLS } from './slot.js';
 import {
   analytics,
+  isCloudEnabled,
+  readCache,
   loadPlayerState,
   applyBalanceDelta,
   logSlotSpin,
+  logTableGame,
   savePersonalBest,
   saveWeeklyChallenge,
   claimDailyReward,
@@ -17,15 +20,52 @@ import { initCrashReporting } from './crash.js';
 
 const PLAYER_ID = 'local-player'; // replaced by the signed-in uid once auth lands
 const SESSION_REMINDER_MINUTES = 30;
+const TABLE_BET = 10;
 
 const state = {
   player: null,
+  offline: false,
   variant: 'classic',
   freeSpinsLeft: 0,
   sessionStart: Date.now(),
   reminderShown: false,
-  missionProgress: { spins: 0, biggestWin: 0 },
+  missionProgress: { spins: 0, biggestWin: 0, bjWins: 0, bj21: false, rouletteSpins: 0, rouletteRedWins: 0 },
+  bj: { active: false, player: [], dealer: [] },
+  rouletteBet: 'red',
 };
+
+function localFallbackState() {
+  const cached = readCache();
+  const base = {
+    coins: 1000,
+    xp: 0,
+    level: 1,
+    streakDays: 0,
+    lastDailyClaim: null,
+    missions: {},
+    personalBests: { biggestSlotWin: 0, bestBlackjack: 0, bestRoulette: 0 },
+    weeklyChallenge: null,
+  };
+  if (cached && typeof cached.coins === 'number') {
+    return {
+      ...base,
+      ...cached,
+      missions: cached.missions || {},
+      personalBests: { ...base.personalBests, ...(cached.personalBests || {}) },
+    };
+  }
+  return base;
+}
+
+async function adjustBalance(delta, reason) {
+  try {
+    return await applyBalanceDelta(PLAYER_ID, delta, reason);
+  } catch (err) {
+    console.error('Balance update failed — applying locally for free-play session.', err);
+    state.offline = true;
+    return Math.max(0, (state.player.coins || 0) + delta);
+  }
+}
 
 const $ = (id) => document.getElementById(id);
 const todayKey = () => new Date().toISOString().slice(0, 10);
@@ -72,13 +112,10 @@ function renderMissions() {
   for (const m of missions) {
     const key = `${today}:${m.id}`;
     const isDone = !!done[key];
-    // Blackjack/roulette tables are not in the UI yet (milestone 3) — their
-    // missions are shown, not completable, so the state is never faked.
-    const playable = m.game === 'slots';
     const row = document.createElement('div');
     row.className = 'mission' + (isDone ? ' done' : '');
     row.textContent = `${isDone ? '✓ ' : '• '}${m.text} — ${m.reward.coins} coins, ${m.reward.xp} XP` +
-      (isDone ? ' — done' : playable ? '' : ' — table coming soon');
+      (isDone ? ' — done' : '');
     list.appendChild(row);
   }
 }
@@ -93,7 +130,7 @@ function renderRecords() {
     `<div>Best blackjack session: <strong>${fmt(bests.bestBlackjack)}</strong></div>` +
     `<div>Best roulette session: <strong>${fmt(bests.bestRoulette)}</strong></div>` +
     `<div>Weekly challenge (best week): <strong>${fmt(state.player.weeklyChallenge)}</strong></div>` +
-    `<p class="muted">Records are stored server-side. Blackjack and roulette records unlock with their tables.</p>`;
+    `<p class="muted">${isCloudEnabled() && !state.offline ? 'Records are stored server-side.' : 'Running in local free-play mode — records are stored in this browser.'}</p>`;
 }
 
 async function boot() {
@@ -104,9 +141,14 @@ async function boot() {
   }
   try {
     state.player = await loadPlayerState(PLAYER_ID);
+    state.offline = !isCloudEnabled();
   } catch (err) {
-    console.error('Cloud state unavailable — showing cached balance only (never trusted).', err);
-    state.player = { coins: 0, xp: 0, level: 1, streakDays: 0, missions: {}, personalBests: {} };
+    console.error('Cloud state unavailable — falling back to local free-play state.', err);
+    state.offline = true;
+    state.player = localFallbackState();
+  }
+  if (state.offline) {
+    $('slot-message').textContent = 'Offline/local free-play mode — virtual coins only, saved in this browser.';
   }
   renderWallet();
   renderStreakCalendar();
@@ -153,26 +195,30 @@ async function onClaimDaily() {
   }
 }
 
-// Check the slots missions after each spin; completion is persisted
-// server-side, so a reward can never be granted twice for the same day.
+// Check all daily missions after a spin or table game; completion is persisted
+// server-side when Firebase is enabled, so a reward can never be granted twice for the same day.
 async function checkMissions() {
   if (!state.player) return;
   const missions = missionsForDate();
   const done = state.player.missions || {};
   const today = todayKey();
   for (const m of missions) {
-    if (m.game !== 'slots') continue; // table-game missions wait for their tables
     const key = `${today}:${m.id}`;
     if (done[key]) continue;
     let met = false;
     if (m.id === 'slots-10') met = state.missionProgress.spins >= 10;
     if (m.id === 'slots-win-100') met = state.missionProgress.biggestWin >= 100;
+    if (m.id === 'bj-win-2') met = state.missionProgress.bjWins >= 2;
+    if (m.id === 'bj-21') met = !!state.missionProgress.bj21;
+    if (m.id === 'roulette-5') met = state.missionProgress.rouletteSpins >= 5;
+    if (m.id === 'roulette-red-3') met = state.missionProgress.rouletteRedWins >= 3;
     if (!met) continue;
     try {
       const res = await completeMission(PLAYER_ID, m.id, m.reward);
       if (res && !res.alreadyDone) {
-        state.player.missions = { ...done, [key]: true };
+        state.player.missions = { ...state.player.missions, [key]: true };
         state.player.coins = res.coins;
+        state.player.xp = (state.player.xp || 0) + m.reward.xp;
         $('slot-message').textContent = `Mission complete: ${m.text} — +${m.reward.coins} coins, +${m.reward.xp} XP.`;
         renderWallet();
         renderMissions();
@@ -200,7 +246,7 @@ async function onSpin() {
   }
   reels.forEach((symbol, i) => { $(`reel-${i}`).textContent = SYMBOLS[symbol]; });
   const net = result.win - (usingFreeSpin ? 0 : bet);
-  state.player.coins = await applyBalanceDelta(PLAYER_ID, net, usingFreeSpin ? 'free_spin' : 'slot_spin');
+  state.player.coins = await adjustBalance(net, usingFreeSpin ? 'free_spin' : 'slot_spin');
   logSlotSpin({ bet, win: result.win, variant: state.variant, freeSpins: usingFreeSpin });
   $('slot-last-win').textContent = result.win > 0 ? `${result.win} coins` : '—';
   if (!result.triggersFreeSpins) {
@@ -248,8 +294,167 @@ export function missionsForDate(date = new Date()) {
   return sets[dayOfYear % sets.length];
 }
 
+const BJ_RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+const BJ_SUITS = ['♠', '♥', '♦', '♣'];
+const ROULETTE_REDS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
+
+function drawCard() {
+  return {
+    rank: BJ_RANKS[Math.floor(Math.random() * BJ_RANKS.length)],
+    suit: BJ_SUITS[Math.floor(Math.random() * BJ_SUITS.length)],
+  };
+}
+
+function handValue(cards) {
+  let total = 0;
+  let aces = 0;
+  for (const c of cards) {
+    if (c.rank === 'A') {
+      total += 11;
+      aces++;
+    } else if (['J', 'Q', 'K'].includes(c.rank)) {
+      total += 10;
+    } else {
+      total += Number(c.rank);
+    }
+  }
+  while (total > 21 && aces > 0) {
+    total -= 10;
+    aces--;
+  }
+  return total;
+}
+
+function formatHand(cards, hideHole = false) {
+  if (!cards.length) return '—';
+  if (hideHole && cards.length >= 2) {
+    return `${cards[0].rank}${cards[0].suit} ??`;
+  }
+  return `${cards.map((c) => `${c.rank}${c.suit}`).join(' ')} (${handValue(cards)})`;
+}
+
+function renderBlackjack(hideHole = state.bj.active) {
+  $('bj-dealer').textContent = formatHand(state.bj.dealer, hideHole);
+  $('bj-player').textContent = formatHand(state.bj.player, false);
+  $('bj-deal-btn').disabled = state.bj.active;
+  $('bj-hit-btn').disabled = !state.bj.active;
+  $('bj-stand-btn').disabled = !state.bj.active;
+}
+
+async function finishBlackjack(outcome, net, win, message) {
+  state.bj.active = false;
+  state.player.coins = await adjustBalance(net, 'blackjack');
+  logTableGame({ game: 'blackjack', outcome, bet: TABLE_BET, win });
+  if (outcome === 'win') state.missionProgress.bjWins++;
+  if (handValue(state.bj.player) === 21) state.missionProgress.bj21 = true;
+  const prevBest = state.player.personalBests?.bestBlackjack || 0;
+  if (win > prevBest) {
+    state.player.personalBests = { ...(state.player.personalBests || {}), bestBlackjack: win };
+    savePersonalBest(PLAYER_ID, 'blackjack', win).catch((err) => console.error('Personal best save failed', err));
+    renderRecords();
+  }
+  $('bj-message').textContent = message;
+  renderBlackjack(false);
+  renderWallet();
+  checkMissions();
+}
+
+async function onBjDeal() {
+  if (!state.player || state.bj.active) return;
+  if (state.player.coins < TABLE_BET) {
+    $('bj-message').textContent = 'Out of coins — come back tomorrow for your daily reward.';
+    return;
+  }
+  state.bj.player = [drawCard(), drawCard()];
+  state.bj.dealer = [drawCard(), drawCard()];
+  state.bj.active = true;
+  const playerVal = handValue(state.bj.player);
+  const dealerVal = handValue(state.bj.dealer);
+  if (playerVal === 21) {
+    if (dealerVal === 21) {
+      await finishBlackjack('push', 0, TABLE_BET, 'Both have Blackjack — push (stake returned).');
+    } else {
+      const bonus = Math.floor(TABLE_BET * 1.5);
+      await finishBlackjack('win', bonus, TABLE_BET + bonus, `Blackjack! You win ${TABLE_BET + bonus} coins.`);
+    }
+    return;
+  }
+  $('bj-message').textContent = 'Hit or Stand?';
+  renderBlackjack(true);
+}
+
+async function onBjHit() {
+  if (!state.player || !state.bj.active) return;
+  state.bj.player.push(drawCard());
+  const val = handValue(state.bj.player);
+  if (val > 21) {
+    await finishBlackjack('loss', -TABLE_BET, 0, `Bust (${val}) — dealer wins.`);
+    return;
+  }
+  if (val === 21) {
+    await onBjStand();
+    return;
+  }
+  renderBlackjack(true);
+}
+
+async function onBjStand() {
+  if (!state.player || !state.bj.active) return;
+  while (handValue(state.bj.dealer) < 17) {
+    state.bj.dealer.push(drawCard());
+  }
+  const p = handValue(state.bj.player);
+  const d = handValue(state.bj.dealer);
+  if (d > 21 || p > d) {
+    await finishBlackjack('win', TABLE_BET, TABLE_BET * 2, `You win ${TABLE_BET * 2} coins (${p} vs ${d}).`);
+  } else if (p === d) {
+    await finishBlackjack('push', 0, TABLE_BET, `Push (${p} vs ${d}) — stake returned.`);
+  } else {
+    await finishBlackjack('loss', -TABLE_BET, 0, `Dealer wins (${d} vs ${p}).`);
+  }
+}
+
+function setRouletteBet(choice) {
+  state.rouletteBet = choice;
+  $('rl-bet-red')?.classList.toggle('active', choice === 'red');
+  $('rl-bet-black')?.classList.toggle('active', choice === 'black');
+  $('rl-bet-green')?.classList.toggle('active', choice === 'green');
+}
+
+async function onRouletteSpin() {
+  if (!state.player) return;
+  if (state.player.coins < TABLE_BET) {
+    $('rl-message').textContent = 'Out of coins — come back tomorrow for your daily reward.';
+    return;
+  }
+  const number = Math.floor(Math.random() * 37);
+  const color = number === 0 ? 'green' : ROULETTE_REDS.has(number) ? 'red' : 'black';
+  const pick = state.rouletteBet;
+  const won = pick === color;
+  const win = won ? (pick === 'green' ? TABLE_BET * 36 : TABLE_BET * 2) : 0;
+  const net = win - TABLE_BET;
+  state.player.coins = await adjustBalance(net, 'roulette');
+  logTableGame({ game: 'roulette', outcome: won ? 'win' : 'loss', bet: TABLE_BET, win });
+  $('rl-result').textContent = `${number} (${color})`;
+  $('rl-message').textContent = won
+    ? `Winner! Landed on ${number} ${color} — ${win} coins.`
+    : `Landed on ${number} ${color} — no win this spin.`;
+  state.missionProgress.rouletteSpins++;
+  if (won && pick === 'red') state.missionProgress.rouletteRedWins++;
+  const prevBest = state.player.personalBests?.bestRoulette || 0;
+  if (win > prevBest) {
+    state.player.personalBests = { ...(state.player.personalBests || {}), bestRoulette: win };
+    savePersonalBest(PLAYER_ID, 'roulette', win).catch((err) => console.error('Personal best save failed', err));
+    renderRecords();
+  }
+  renderWallet();
+  checkMissions();
+}
+
 const ROUTES = {
   slots: 'view-slots',
+  blackjack: 'view-blackjack',
+  roulette: 'view-roulette',
   daily: 'view-daily',
   records: 'view-records',
   store: 'view-store',
@@ -261,16 +466,10 @@ document.querySelectorAll('#lobby-nav button').forEach((btn) => {
     document.querySelectorAll('#lobby-nav button').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     const target = ROUTES[btn.dataset.route];
+    $('nav-note').textContent = '';
     if (target) {
       $(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      return;
     }
-    // Blackjack / roulette tables are not in the UI yet (milestone 3) —
-    // say so plainly instead of pretending the button worked.
-    $('nav-note').textContent =
-      btn.dataset.route === 'blackjack'
-        ? 'Blackjack table coming with milestone 3 — the slot lobby is playable now.'
-        : 'Roulette table coming with milestone 3 — the slot lobby is playable now.';
   });
 });
 
@@ -287,6 +486,13 @@ function setVariant(variant) {
 $('variant-classic')?.addEventListener('click', () => setVariant('classic'));
 $('variant-neon')?.addEventListener('click', () => setVariant('neon'));
 $('spin-btn')?.addEventListener('click', onSpin);
+$('bj-deal-btn')?.addEventListener('click', onBjDeal);
+$('bj-hit-btn')?.addEventListener('click', onBjHit);
+$('bj-stand-btn')?.addEventListener('click', onBjStand);
+$('rl-bet-red')?.addEventListener('click', () => setRouletteBet('red'));
+$('rl-bet-black')?.addEventListener('click', () => setRouletteBet('black'));
+$('rl-bet-green')?.addEventListener('click', () => setRouletteBet('green'));
+$('rl-spin-btn')?.addEventListener('click', onRouletteSpin);
 $('claim-daily-btn')?.addEventListener('click', onClaimDaily);
 
 boot();
